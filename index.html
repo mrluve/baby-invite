@@ -150,7 +150,7 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
 <body>
 <div class="phone" id="phone">
   <button class="music" id="music" type="button" aria-label="音乐开关"><span>♪</span></button>
-  <audio id="bgm" loop preload="none" src="bgm.mp3"></audio>
+  <audio id="bgm" loop autoplay preload="auto" src="bgm.mp3"></audio>
   <div class="view" id="view">
     <div class="track" id="track">
       <section class="page" id="p1" data-page="0">
@@ -249,10 +249,31 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
     try{ if(history.replaceState){history.replaceState(null,'','#p'+(i+1));} }catch(e){}
   }
   /* 翻页=原生横向滚动：没有 JS 也能滑，点圆点也能跳（d 为 <a href="#pN">） */
-  function go(n){
+  var goSeq=0;
+  function go(n,smooth){
     n=Math.max(0,Math.min(N-1,n));
-    try{ track.scrollLeft=n*pw(); }catch(e){}
+    var x=n*pw(), okSmooth=false;
+    goSeq++;
+    if(smooth){
+      /* iOS 15.4+ / Chrome: 平滑过渡，自动播放时不会一格一格硬跳 */
+      try{
+        if(track.scrollTo&&(('scrollBehavior' in doc.documentElement.style)||win.CSS&&win.CSS.supports&&win.CSS.supports('scroll-behavior','smooth'))){
+          track.scrollTo({left:x,top:0,behavior:'smooth'}); okSmooth=true;
+        }
+      }catch(e){ okSmooth=false; }
+    }
+    try{ if(!okSmooth) track.scrollLeft=x; }catch(e){}
+    if(okSmooth){
+      /* 少数 webview 平滑滚动会被 snap 抢走，兜底对齐一次；但用户已经翻到别的页就不再拉扯 */
+      (function(seq,tx){
+        setTimeout(function(){
+          if(seq!==goSeq)return;
+          try{ if(Math.abs(track.scrollLeft-tx)>2) track.scrollLeft=tx; }catch(e){}
+        },700);
+      })(goSeq,x);
+    }
     paint(n);
+    armAuto();
   }
   tap(prev,function(){go(i-1);});
   tap(next,function(){go(i+1);});
@@ -281,9 +302,33 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
   });
   on(win,'resize',function(){ setTimeout(function(){ try{track.scrollLeft=i*pw();}catch(e){} syncState(); },120); });
 
+  /* ===== 自动播放：每页停留 AUTO_MS 自动滑到下一页；手指一碰立刻暂停，松手 7 秒后接着走；最后一页停住 ===== */
+  var AUTO_MS=6500, autoTimer=0, autoHold=0;
+  function clearAuto(){
+    if(autoTimer){clearTimeout(autoTimer);autoTimer=0;}
+    if(autoHold){clearTimeout(autoHold);autoHold=0;}
+  }
+  function armAuto(ms){
+    clearAuto();
+    if(i>=N-1||doc.hidden)return;
+    autoTimer=setTimeout(function(){
+      autoTimer=0;
+      if(doc.hidden||i>=N-1)return;
+      go(i+1,true);
+      armAuto();
+    }, ms||AUTO_MS);
+  }
+  function holdAuto(ms){
+    clearAuto();
+    autoHold=setTimeout(function(){ autoHold=0; armAuto(); }, ms||7000);
+  }
+  on(doc,'visibilitychange',function(){ if(doc.hidden){clearAuto();} else {armAuto();} },false);
+
   /* 轻点页面空白处翻页（微信里按钮点不到时的兜底）；不拦链接和按钮 */
   var sx=0,sy=0,st=0,down=false;
   on(view,'touchstart',function(e){
+    clearAuto();
+    holdAuto(12000);   /* 兜底：万一 touchend/touchcancel 都没来（长按、系统手势打断），12 秒后自己恢复 */
     if(e.touches&&e.touches.length>1){down=false;return;}
     var t=e.touches?e.touches[0]:e;
     if(t){sx=t.clientX;sy=t.clientY;st=(new Date()).getTime();down=true;}
@@ -296,36 +341,43 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
     if(Math.abs(dx)<12 && Math.abs(dy)<12 && ((new Date()).getTime()-st)<480 && !isInteractive(e.target)){go(i+1);}
     /* 原生滑动不一定会派发 scroll 事件，松手后再校一次页码 */
     setTimeout(syncState,260);
+    /* 手动翻页后先停 7 秒，别和手指抢 */
+    holdAuto(7000);
   },{passive:true});
-  on(view,'touchcancel',function(){down=false;},{passive:true});
+  on(view,'touchcancel',function(){down=false;holdAuto(7000);},{passive:true});
 
   var audio=doc.getElementById('bgm'), mbtn=doc.getElementById('music');
+  var audioWanted=true;
   function playBgm(){
     if(!audio)return;
     try{audio.volume=0.55;}catch(e){}
-    var pr=audio.play();
+    try{audio.muted=false;}catch(e){}
+    var pr=null;
+    try{pr=audio.play();}catch(e){}
     if(pr&&pr.then){pr.then(function(){if(mbtn)mbtn.classList.add('on');},function(){});}
     else if(mbtn){mbtn.classList.add('on');}
   }
   if(audio&&mbtn){
+    try{audio.setAttribute('playsinline','');audio.setAttribute('webkit-playsinline','');}catch(e){}
     audio.addEventListener('error',function(){mbtn.style.display='none';},false);
-    /* 微信内自动播放：WeixinJSBridgeReady 之后或首次触摸时才允许 */
-    /* autoplay deferred to first touch */
-    /* autoplay deferred to first touch */
-    var tried=false;
+    /* 微信自动播放：桥接就绪 / DOM 就绪 / load 各试一次，哪个先到用哪个 */
+    on(doc,'WeixinJSBridgeReady',function(){ if(audioWanted)playBgm(); });
+    on(doc,'DOMContentLoaded',function(){ if(audioWanted)playBgm(); });
+    on(win,'load',function(){ if(audioWanted&&audio.paused)playBgm(); });
+    if(win.WeixinJSBridge&&win.WeixinJSBridge.invoke){playBgm();}
+    /* 被系统拦下的浏览器：第一次触摸立刻补播 */
     function firstGesture(e){
-      if(tried)return;
+      if(!audioWanted)return;
       if(e&&e.target&&mbtn&&(e.target===mbtn||(mbtn.contains&&mbtn.contains(e.target))))return;
-      tried=true;
       if(audio.paused)playBgm();
     }
-    on(doc,'touchstart',firstGesture,{once:true,passive:true});
-    on(doc,'pointerdown',firstGesture,{once:true,passive:true});
+    on(doc,'touchstart',firstGesture,{passive:true});
+    on(doc,'pointerdown',firstGesture,{passive:true});
+    on(doc,'click',firstGesture);
     tap(mbtn,function(e){
       if(e&&e.stopPropagation)e.stopPropagation();
-      tried=true;
-      if(audio.paused){playBgm();}
-      else{audio.pause();mbtn.classList.remove('on');}
+      if(audio.paused){audioWanted=true;playBgm();}
+      else{audioWanted=false;audio.pause();mbtn.classList.remove('on');}
     });
   }
 
@@ -380,7 +432,7 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
   var start=0, hm=/(\d+)/.exec(location.hash||'');
   if(hm){ start=parseInt(hm[1],10)-1; }
   if(isNaN(start)||start<0||start>N-1){ start=0; }
-  function boot(){ try{ track.scrollLeft=start*pw(); }catch(e){} paint(start); }
+  function boot(){ try{ track.scrollLeft=start*pw(); }catch(e){} paint(start); armAuto(); }
   boot();
   on(win,'load',boot);
 })();
