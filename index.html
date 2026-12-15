@@ -154,12 +154,55 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
   text-decoration:none;-webkit-tap-highlight-color:transparent;
   cursor:pointer;-webkit-transition:width .3s,background .3s;transition:width .3s,background .3s}
 .dot.on{width:22px;background:var(--accent)}
+/* ===== 微信活动页质感：加载层 / 错峰入场 / 进度条 / 音符旋转 ===== */
+@-webkit-keyframes rise{from{opacity:0;-webkit-transform:translate3d(0,18px,0)}to{opacity:1;-webkit-transform:none}}
+@keyframes rise{from{opacity:0;transform:translate3d(0,18px,0)}to{opacity:1;transform:none}}
+@-webkit-keyframes fadein{from{opacity:0}to{opacity:1}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+@-webkit-keyframes spin{to{-webkit-transform:rotate(360deg)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+html.js .page.active.settled > *{-webkit-animation:rise .64s cubic-bezier(.2,.8,.2,1) both;animation:rise .64s cubic-bezier(.2,.8,.2,1) both}
+html.js .page.active.settled > .card{-webkit-animation:fadein .8s ease both;animation:fadein .8s ease both}
+html.js .page.active.settled > .hint{-webkit-animation:breathe 2.8s ease-in-out infinite;animation:breathe 2.8s ease-in-out infinite}
+.music.on span{display:block;-webkit-animation:spin 5.5s linear infinite;animation:spin 5.5s linear infinite}
+.prog{position:absolute;left:0;top:0;right:0;height:3px;z-index:7;background:rgba(62,42,28,.05);pointer-events:none}
+.prog i{display:block;height:100%;width:14.28%;background:linear-gradient(90deg,var(--accent),var(--coral));border-radius:0 2px 2px 0;transition:width .5s cubic-bezier(.2,.8,.2,1)}
+.boot{position:absolute;left:0;top:0;right:0;bottom:0;z-index:30;display:-webkit-box;display:-webkit-flex;display:flex;
+  -webkit-box-align:center;-webkit-align-items:center;align-items:center;
+  -webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;
+  background:linear-gradient(168deg,#FDFAF3 0%,#FBF6ED 45%,#F7EDE0 100%);
+  -webkit-transition:opacity .6s ease;transition:opacity .6s ease}
+.boot.gone{opacity:0;pointer-events:none}
+.boot-in{text-align:center;-webkit-transform:translateY(-6px);transform:translateY(-6px)}
+.boot-seal{width:64px;height:64px;margin:0 auto 22px;border-radius:50%;
+  border:1px solid rgba(196,98,63,.35);color:var(--coral);
+  display:-webkit-box;display:-webkit-flex;display:flex;
+  -webkit-box-align:center;-webkit-align-items:center;align-items:center;
+  -webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;
+  font-size:30px;line-height:1;-webkit-animation:seal 2.2s ease-in-out infinite;animation:seal 2.2s ease-in-out infinite}
+@-webkit-keyframes seal{0%,100%{-webkit-transform:scale(1);opacity:.75}50%{-webkit-transform:scale(1.07);opacity:1}}
+@keyframes seal{0%,100%{transform:scale(1);opacity:.75}50%{transform:scale(1.07);opacity:1}}
+.boot-t{margin:0 0 18px;font-size:14px;letter-spacing:.34em;text-indent:.34em;color:var(--sand)}
+.boot-bar{width:132px;height:3px;margin:0 auto;border-radius:2px;background:rgba(62,42,28,.09);overflow:hidden}
+.boot-bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:2px;transition:width .28s ease}
+@supports (height:100dvh){
+  html,body{height:100dvh}
+  .card{max-height:min(522px, calc(100dvh - 110px))}
+}
 </style>
 </head>
 <body>
 <!-- 微信/QQ 聊天预览卡片的缩略图：必须是能被抓取的外链图片，base64 图片抓不到 -->
 <div class="shareimg" aria-hidden="true"><img src="cover.jpg" alt="我们的宝贝 一岁啦" width="360" height="360"></div>
 <div class="phone" id="phone">
+  <div class="prog"><i id="prog"></i></div>
+  <div class="boot" id="boot">
+    <div class="boot-in">
+      <div class="boot-seal">岁</div>
+      <p class="boot-t">正在打开请帖</p>
+      <div class="boot-bar"><i id="bootbar"></i></div>
+    </div>
+  </div>
   <button class="music" id="music" type="button" aria-label="音乐开关"><span>♪</span></button>
   <audio id="bgm" loop autoplay preload="auto" src="bgm.mp3"></audio>
   <div class="view" id="view">
@@ -246,7 +289,18 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
   var pages=[].slice.call(track.querySelectorAll('.page'));
   var prev=doc.getElementById('prev'), next=doc.getElementById('next');
   var dots=[].slice.call(doc.querySelectorAll('#dots .dot'));
+  var progBar=doc.getElementById('prog');
   var i=0;
+
+  /* 只有"停稳"的页才播入场动画：平滑跨页时中间掠过的页不闪 */
+  var settleT=0;
+  function settleNow(){
+    for(var sp=0;sp<pages.length;sp++){ pages[sp].classList.toggle('settled', sp===i); }
+  }
+  function armSettle(ms){
+    if(settleT){clearTimeout(settleT);}
+    settleT=setTimeout(function(){ settleT=0; settleNow(); }, ms||240);
+  }
 
   function pw(){ return track.clientWidth||view.clientWidth||doc.documentElement.clientWidth||1; }
 
@@ -256,6 +310,7 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
     for(var d=0;d<dots.length;d++){dots[d].classList.toggle('on',d===i);}
     if(prev)prev.disabled=(i===0);
     if(next)next.disabled=(i===N-1);
+    if(progBar){ try{ progBar.style.width=(((i+1)/N)*100)+'%'; }catch(e){} }
     /* file:// 下 replaceState 会抛错，微信里也避免污染历史栈 */
     try{ if(history.replaceState){history.replaceState(null,'','#p'+(i+1));} }catch(e){}
   }
@@ -285,6 +340,7 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
     }
     paint(n);
     armAuto();
+    armSettle(360);
   }
   tap(prev,function(){go(i-1);});
   tap(next,function(){go(i+1);});
@@ -298,6 +354,7 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
   function syncState(){
     var n=Math.round(track.scrollLeft/pw());
     if(n!==i)paint(n);
+    armSettle();
   }
   on(track,'scroll',function(){
     if(ticking)return; ticking=true;
@@ -443,8 +500,54 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
   var start=0, hm=/(\d+)/.exec(location.hash||'');
   if(hm){ start=parseInt(hm[1],10)-1; }
   if(isNaN(start)||start<0||start>N-1){ start=0; }
-  function boot(){ try{ track.scrollLeft=start*pw(); }catch(e){} paint(start); armAuto(); }
+  function boot(){ try{ track.scrollLeft=start*pw(); }catch(e){} paint(start); armAuto(); armSettle(140); }
   boot();
+
+  /* ===== 首屏加载层 + 错峰入场（微信活动页质感） ===== */
+  var bootEl=doc.getElementById('boot'), bootBar=doc.getElementById('bootbar');
+  var bootDone=false, bootPct=0, bootTimer=0, bootT0=(new Date()).getTime();
+  function bootFinish(){
+    if(bootDone)return; bootDone=true;
+    if(bootTimer){clearInterval(bootTimer);bootTimer=0;}
+    if(bootBar)bootBar.style.width='100%';
+    var dt=(new Date()).getTime()-bootT0, wait=dt<760?(760-dt):0;
+    setTimeout(function(){
+      if(bootEl)bootEl.className='boot gone';
+      /* 遮罩淡出时让当前页重播一次入场，避免动画在遮罩后面白白播完 */
+      var cur=pages[i];
+      if(cur){ cur.classList.remove('settled'); void cur.offsetWidth; cur.classList.add('settled'); }
+      setTimeout(function(){ if(bootEl&&bootEl.parentNode)bootEl.parentNode.removeChild(bootEl); },760);
+    },wait);
+  }
+  if(bootEl){
+    bootTimer=setInterval(function(){
+      bootPct=Math.min(92,bootPct+8+Math.random()*10);
+      if(bootBar)bootBar.style.width=bootPct+'%';
+    },140);
+    var bImgs=[].slice.call(doc.querySelectorAll('.page img')), bLeft=bImgs.length;
+    if(!bLeft){ bootFinish(); }
+    else{
+      for(var bq=0;bq<bImgs.length;bq++){
+        (function(im){
+          function one(){ if(im.__done)return; im.__done=1; bLeft--; if(bLeft<=0)bootFinish(); }
+          if(im.complete&&im.naturalWidth){ one(); }
+          else{ on(im,'load',one); on(im,'error',one); }
+        })(bImgs[bq]);
+      }
+    }
+    setTimeout(bootFinish,4200);   /* 弱网兜底，遮罩绝不卡住 */
+  }
+  /* 每页子元素按顺序错峰出现（卡片单独用淡入，避免覆盖它自己的倾斜角度） */
+  for(var pi=0;pi<pages.length;pi++){
+    var kids=pages[pi].children, kk=0;
+    for(var ci=0;ci<kids.length;ci++){
+      var kid=kids[ci];
+      if(kid.className&&kid.className.indexOf('card')>-1) continue;
+      kid.style.animationDelay=(kk*0.08)+'s';
+      kk++;
+    }
+  }
+
   on(win,'load',boot);
 })();
 </script>
