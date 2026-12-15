@@ -85,8 +85,9 @@ html.js .music{display:-webkit-box;display:-webkit-flex;display:flex}
   -webkit-box-align:center;-webkit-align-items:center;align-items:center;
   -webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;text-align:center;
   padding:8px 24px 0;padding-top:calc(8px + env(safe-area-inset-top));
-  opacity:1;-webkit-transition:opacity .5s ease;transition:opacity .5s ease}
-html.js .page{opacity:.25}
+  opacity:1}
+/* 不再给非当前页降透明度：滑动过程中半透明的页跟着动就是「一闪一闪」的抖动感 */
+html.js .page{opacity:1}
 html.js .page.active{opacity:1}
 
 .kicker{font-size:13px;letter-spacing:.42em;text-indent:.42em;color:var(--sand);margin:0 0 20px}
@@ -109,9 +110,11 @@ html.js .page.active{opacity:1}
 .card img{width:100%;height:100%;object-fit:cover;border-radius:16px;display:block;
   -webkit-user-drag:none;-webkit-touch-callout:none;
   -webkit-transform:scale(1.02);transform:scale(1.02);
-  -webkit-transition:-webkit-transform 4.5s cubic-bezier(.2,.7,.3,1);
-  transition:transform 4.5s cubic-bezier(.2,.7,.3,1)}
-.page.active .card img{-webkit-transform:scale(1.09);transform:scale(1.09)}
+  -webkit-backface-visibility:hidden;backface-visibility:hidden}
+/* 缓慢推近改成 animation：用 transition 时，滑动中 active 反复切换会让它中途掉头，看起来就是抖 */
+@-webkit-keyframes kbnear{from{-webkit-transform:scale(1.02)}to{-webkit-transform:scale(1.075)}}
+@keyframes kbnear{from{transform:scale(1.02)}to{transform:scale(1.075)}}
+.page.active.settled .card img{-webkit-animation:kbnear 7s ease-out both;animation:kbnear 7s ease-out both;will-change:transform}
 .caption{margin:20px 0 0;font-size:15px;color:var(--soft);letter-spacing:.24em;text-indent:.24em}
 
 .big{font-size:44px;font-size:clamp(40px,11.6vw,58px);letter-spacing:.02em;margin:0;line-height:1.3}
@@ -155,13 +158,13 @@ html.js .navbtn{display:-webkit-box;display:-webkit-flex;display:flex}
   cursor:pointer;-webkit-transition:width .3s,background .3s;transition:width .3s,background .3s}
 .dot.on{width:22px;background:var(--accent)}
 /* ===== 微信活动页质感：加载层 / 错峰入场 / 进度条 / 音符旋转 ===== */
-@-webkit-keyframes rise{from{opacity:0;-webkit-transform:translate3d(0,18px,0)}to{opacity:1;-webkit-transform:none}}
-@keyframes rise{from{opacity:0;transform:translate3d(0,18px,0)}to{opacity:1;transform:none}}
+@-webkit-keyframes rise{from{opacity:0}to{opacity:1}}
+@keyframes rise{from{opacity:0}to{opacity:1}}
 @-webkit-keyframes fadein{from{opacity:0}to{opacity:1}}
 @keyframes fadein{from{opacity:0}to{opacity:1}}
 @-webkit-keyframes spin{to{-webkit-transform:rotate(360deg)}}
 @keyframes spin{to{transform:rotate(360deg)}}
-html.js .page.active.settled > *{-webkit-animation:rise .64s cubic-bezier(.2,.8,.2,1) both;animation:rise .64s cubic-bezier(.2,.8,.2,1) both}
+html.js .page.active.settled > *{-webkit-animation:rise .44s cubic-bezier(.2,.8,.2,1) both;animation:rise .44s cubic-bezier(.2,.8,.2,1) both}
 html.js .page.active.settled > .card{-webkit-animation:fadein .8s ease both;animation:fadein .8s ease both}
 html.js .page.active.settled > .hint{-webkit-animation:breathe 2.8s ease-in-out infinite;animation:breathe 2.8s ease-in-out infinite}
 .music.on span{display:block;-webkit-animation:spin 5.5s linear infinite;animation:spin 5.5s linear infinite}
@@ -292,14 +295,21 @@ html.js .page.active.settled > .hint{-webkit-animation:breathe 2.8s ease-in-out 
   var progBar=doc.getElementById('prog');
   var i=0;
 
-  /* 只有"停稳"的页才播入场动画：平滑跨页时中间掠过的页不闪 */
-  var settleT=0;
+  /* 只有"停稳"的页才播入场动画；同一页不重复播，避免滑动中反复重播（重播＝画面一跳） */
+  var settleT=0, settledIdx=-1;
   function settleNow(){
     for(var sp=0;sp<pages.length;sp++){ pages[sp].classList.toggle('settled', sp===i); }
+    settledIdx=i;
   }
   function armSettle(ms){
     if(settleT){clearTimeout(settleT);}
-    settleT=setTimeout(function(){ settleT=0; settleNow(); }, ms||240);
+    settleT=setTimeout(function(){ settleT=0; if(settledIdx!==i) settleNow(); }, ms||260);
+  }
+
+  /* snap 与 smoothScrollTo 同时生效会互相拉扯，切换时必须临时关掉一个 */
+  function setSnap(v){
+    try{ track.style.scrollSnapType=v; }catch(e){}
+    try{ track.style.webkitScrollSnapType=v; }catch(e){}
   }
 
   function pw(){ return track.clientWidth||view.clientWidth||doc.documentElement.clientWidth||1; }
@@ -330,12 +340,15 @@ html.js .page.active.settled > .hint{-webkit-animation:breathe 2.8s ease-in-out 
     }
     try{ if(!okSmooth) track.scrollLeft=x; }catch(e){}
     if(okSmooth){
-      /* 少数 webview 平滑滚动会被 snap 抢走，兜底对齐一次；但用户已经翻到别的页就不再拉扯 */
+      /* 平滑滚动期间临时关掉 snap：两者一起生效会互相抢位置，这就是最明显的抖动来源。
+         落点本身就是 snap 点，滚完恢复不会跳；用户中途自己滑走（seq 变了）就不再拉扯 */
+      setSnap('none');
       (function(seq,tx){
         setTimeout(function(){
+          setSnap('');
           if(seq!==goSeq)return;
           try{ if(Math.abs(track.scrollLeft-tx)>2) track.scrollLeft=tx; }catch(e){}
-        },700);
+        },680);
       })(goSeq,x);
     }
     paint(n);
@@ -358,8 +371,10 @@ html.js .page.active.settled > .hint{-webkit-animation:breathe 2.8s ease-in-out 
   }
   on(track,'scroll',function(){
     if(ticking)return; ticking=true;
-    setTimeout(function(){ ticking=false; syncState(); },70);
+    setTimeout(function(){ ticking=false; syncState(); },90);
   },{passive:true});
+  /* 支持 scrollend 的浏览器收得更准，少一次中途的 active 切换 */
+  on(track,'scrollend',function(){ syncState(); });
   on(win,'keydown',function(e){
     if(e.key==='ArrowRight'||e.key==='PageDown'){go(i+1);}
     if(e.key==='ArrowLeft'||e.key==='PageUp'){go(i-1);}
@@ -368,7 +383,10 @@ html.js .page.active.settled > .hint{-webkit-animation:breathe 2.8s ease-in-out 
     var mm=/(\d+)/.exec(location.hash||'');
     if(mm){var n=parseInt(mm[1],10)-1; if(n>=0&&n<N&&n!==i)go(n);}
   });
-  on(win,'resize',function(){ setTimeout(function(){ try{track.scrollLeft=i*pw();}catch(e){} syncState(); },120); });
+  on(win,'resize',function(){ setTimeout(function(){
+    try{ var tx=i*pw(); if(Math.abs(track.scrollLeft-tx)>1) track.scrollLeft=tx; }catch(e){}
+    syncState();
+  },160); });
 
   /* ===== 自动播放：每页停留 AUTO_MS 自动滑到下一页；手指一碰立刻暂停，松手 7 秒后接着走；最后一页停住 ===== */
   var AUTO_MS=4500, autoTimer=0, autoHold=0;
@@ -406,7 +424,9 @@ html.js .page.active.settled > .hint{-webkit-animation:breathe 2.8s ease-in-out 
     var t=(e.changedTouches&&e.changedTouches[0])?e.changedTouches[0]:e;
     if(!t)return;
     var dx=t.clientX-sx, dy=t.clientY-sy;
-    if(Math.abs(dx)<12 && Math.abs(dy)<12 && ((new Date()).getTime()-st)<480 && !isInteractive(e.target)){go(i+1);}
+    /* 已经离开整页位置就说明用户自己在滑：此时再补一次 go() 会和回弹打架，一抖一抖就是这么来的 */
+    var onGrid=Math.abs(track.scrollLeft-i*pw())<6;
+    if(onGrid && Math.abs(dx)<12 && Math.abs(dy)<12 && ((new Date()).getTime()-st)<480 && !isInteractive(e.target)){go(i+1);}
     /* 原生滑动不一定会派发 scroll 事件，松手后再校一次页码 */
     setTimeout(syncState,260);
     /* 手动翻页后先停 7 秒，别和手指抢 */
@@ -516,6 +536,7 @@ html.js .page.active.settled > .hint{-webkit-animation:breathe 2.8s ease-in-out 
       /* 遮罩淡出时让当前页重播一次入场，避免动画在遮罩后面白白播完 */
       var cur=pages[i];
       if(cur){ cur.classList.remove('settled'); void cur.offsetWidth; cur.classList.add('settled'); }
+      settledIdx=i;
       setTimeout(function(){ if(bootEl&&bootEl.parentNode)bootEl.parentNode.removeChild(bootEl); },760);
     },wait);
   }
